@@ -42,7 +42,7 @@ function ReviewablePanel({ sessionId, provider, messages }: {
   }, [sessionId, provider]);
   const management = useFileChangesManagement({
     currentSessionId: sessionId, currentSessionIdRef: sessionRef, currentProvider: provider, currentProviderRef: providerRef,
-    messages, fileChangesRef, getContentBlocks, findToolResult,
+    fileChangesRef,
   });
   const files = useFileChanges({ messages, currentSessionId: sessionId, currentProvider: provider, getContentBlocks, findToolResult,
     ignoredLedgerKeys: management.ignoredLedgerKeys, confirmedEditKeys: management.confirmedEditKeys });

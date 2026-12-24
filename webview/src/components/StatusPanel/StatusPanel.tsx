@@ -29,7 +29,7 @@ function hasSameReviewedEdits(submitted: FileChangeSummary, current?: FileChange
   });
 }
 
-const StatusPanel = ({ todos, fileChanges, subagents, subagentHistories, currentSessionId = null, currentProvider, expanded = true, isStreaming = false, fileUndo, onKeepAll }: StatusPanelProps) => {
+const StatusPanel = ({ todos, fileChanges, trackingNotices, subagents, subagentHistories, currentSessionId = null, currentProvider, expanded = true, isStreaming = false, fileUndo, onKeepAll }: StatusPanelProps) => {
   const { t } = useTranslation();
   const [openPopover, setOpenPopover] = useState<TabType | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -129,7 +129,8 @@ const StatusPanel = ({ todos, fileChanges, subagents, subagentHistories, current
   const handleConfirmUndo = useCallback(() => {
     if (!confirmUndoFile) return;
     setConfirmation(null);
-    if (!hasSameReviewedEdits(confirmUndoFile, fileChanges.find(file => file.filePath === confirmUndoFile.filePath))) {
+    const current = fileChanges.find(file => file.filePath === confirmUndoFile.filePath);
+    if (!hasSameReviewedEdits(confirmUndoFile, current) || current?.discardBlocked) {
       window.addToast?.(t('statusPanel.reviewChanged'), 'warning');
       return;
     }
@@ -149,7 +150,8 @@ const StatusPanel = ({ todos, fileChanges, subagents, subagentHistories, current
     if (!confirmDiscardFiles) return;
     setConfirmation(null);
     const currentByPath = new Map(fileChanges.map(file => [file.filePath, file]));
-    if (!confirmDiscardFiles.every(file => hasSameReviewedEdits(file, currentByPath.get(file.filePath)))) {
+    if (!confirmDiscardFiles.every(file => hasSameReviewedEdits(file, currentByPath.get(file.filePath)))
+      || fileChanges.some(file => file.discardBlocked || file.batchDiscardBlocked)) {
       window.addToast?.(t('statusPanel.reviewChanged'), 'warning');
       return;
     }
@@ -171,6 +173,7 @@ const StatusPanel = ({ todos, fileChanges, subagents, subagentHistories, current
         return (
           <FileChangesList
             fileChanges={fileChanges}
+            trackingNotices={trackingNotices}
             undoingFiles={undoingFiles}
             isDiscardingAll={isDiscardingAll}
             onShowDiff={openDiff}

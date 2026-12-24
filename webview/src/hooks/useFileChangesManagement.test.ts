@@ -10,14 +10,11 @@ function makeMessages(count: number): ClaudeMessage[] {
   return Array.from({ length: count }, () => ({ raw: { role: 'assistant', content: [] } }) as unknown as ClaudeMessage);
 }
 
-function makeOptions(messages: ClaudeMessage[], sessionId: string | null) {
+function makeOptions(_messages: ClaudeMessage[], sessionId: string | null) {
   const currentSessionIdRef: RefObject<string | null> = { current: sessionId };
   return {
     currentSessionId: sessionId,
     currentSessionIdRef,
-    messages,
-    getContentBlocks: () => [],
-    findToolResult: () => null,
   };
 }
 
@@ -295,7 +292,7 @@ describe('useFileChangesManagement > confirmEdits (Keep All)', () => {
     expect(localStorage.getItem('keep-all-anchor-session-1')).toBeNull();
   });
 
-  it('never evicts the opened session and drops every legacy baseline', () => {
+  it('keeps the decisions of every session and drops every legacy baseline', () => {
     localStorage.setItem('confirmed-edits-session-1', JSON.stringify(['op-a']));
     for (let index = 0; index < 60; index += 1) {
       localStorage.setItem(`confirmed-edits-other-${index}`, '[]');
@@ -308,7 +305,7 @@ describe('useFileChangesManagement > confirmEdits (Keep All)', () => {
 
     expect([...result.current.confirmedEditKeys]).toEqual(['op-a']);
     expect(localStorage.getItem('keep-all-base-other-0')).toBeNull();
-    expect(Object.keys(localStorage).filter(key => key.startsWith('confirmed-edits-'))).toHaveLength(50);
+    expect(Object.keys(localStorage).filter(key => key.startsWith('confirmed-edits-'))).toHaveLength(61);
   });
 });
 
@@ -455,7 +452,7 @@ describe('Native Diff APPLY receipts', () => {
     sessionRef.current = sessionId;
     const fileChangesRef = useRef<FileChangeSummary[]>([]);
     const management = useFileChangesManagement({ currentSessionId: sessionId, currentSessionIdRef: sessionRef,
-      currentProvider: 'codex', messages, fileChangesRef, getContentBlocks, findToolResult });
+      currentProvider: 'codex', fileChangesRef });
     const files = useFileChanges({ messages, currentSessionId: sessionId, getContentBlocks, findToolResult,
       ignoredLedgerKeys: management.ignoredLedgerKeys });
     fileChangesRef.current = files;
@@ -553,7 +550,7 @@ describe('Claude Keep All through the real ledger', () => {
     const sessionRef = useRef<string | null>('claude-session');
     const fileChangesRef = useRef<FileChangeSummary[]>([]);
     const management = useFileChangesManagement({ currentSessionId: 'claude-session', currentSessionIdRef: sessionRef,
-      currentProvider: 'claude', messages, fileChangesRef, getContentBlocks, findToolResult });
+      currentProvider: 'claude', fileChangesRef });
     const files = useFileChanges({ messages, currentSessionId: 'claude-session', getContentBlocks, findToolResult,
       confirmedEditKeys: management.confirmedEditKeys, subagentHistories: histories });
     fileChangesRef.current = files;
@@ -584,15 +581,11 @@ describe('Claude Keep All through the real ledger', () => {
     expect(result.current.files).toEqual([]);
   });
 
-  it('hides a finished agent sidechain fetched after Keep All, but not a background agent', () => {
+  it('honours an agent acknowledgement stored by an earlier release', () => {
+    localStorage.setItem('confirmed-edits-claude-session', JSON.stringify(['agent:agent-sync']));
     const messages = [tool('agent-sync', 'Agent', { description: 'd', prompt: 'p' }),
       tool('agent-bg', 'Agent', { description: 'd', prompt: 'p', run_in_background: true })];
-    const { result, rerender, unmount } = renderHook(useClaudeEdits, { initialProps: { messages } as Props });
-    act(() => result.current.handleKeepAll());
     const histories = { 'agent-sync': sidechain('agent-sync', '/sync.ts'), 'agent-bg': sidechain('agent-bg', '/bg.ts') };
-    rerender({ messages, histories });
-    expect(result.current.files.map(file => file.filePath)).toEqual(['/bg.ts']);
-    unmount();
     const reloaded = renderHook(useClaudeEdits, { initialProps: { messages, histories } });
     expect(reloaded.result.current.files.map(file => file.filePath)).toEqual(['/bg.ts']);
   });
@@ -614,7 +607,7 @@ describe('Gemini (agy) operation-key checkpoints', () => {
     const sessionRef = useRef<string | null>('agy-session');
     const fileChangesRef = useRef<FileChangeSummary[]>([]);
     const management = useFileChangesManagement({ currentSessionId: 'agy-session', currentSessionIdRef: sessionRef,
-      currentProvider: 'gemini', messages, fileChangesRef, getContentBlocks, findToolResult });
+      currentProvider: 'gemini', fileChangesRef });
     const files = useFileChanges({ messages, currentSessionId: 'agy-session', currentProvider: 'gemini',
       getContentBlocks, findToolResult, confirmedEditKeys: management.confirmedEditKeys });
     fileChangesRef.current = files;
@@ -656,10 +649,7 @@ describe('Gemini (agy) operation-key checkpoints', () => {
       currentSessionId: null,
       currentSessionIdRef: sessionRef,
       currentProvider: 'gemini',
-      messages: [agyEdit('1', '/a.ts', 'v1', 'v2')],
       fileChangesRef,
-      getContentBlocks,
-      findToolResult,
     }));
 
     act(() => {

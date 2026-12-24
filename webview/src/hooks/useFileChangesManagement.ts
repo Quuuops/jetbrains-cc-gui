@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
-import type { ClaudeMessage, ToolResultBlock } from '../types';
 import { debugLog } from '../utils/debug';
 import { readFileReviewReceipt, type FileReviewOrigin } from '../utils/fileReviewReceipt';
 import { getRetiredTranscriptSessionId, getSessionTransitionPending, getTranscriptIdentity, getTranscriptSnapshot,
   subscribeTranscript } from '../utils/sessionTransitionState';
-import { isAsyncAgentInput } from '../utils/subagentResult';
-import { AGENT_TOOL_NAMES, isToolName, normalizeToolName } from '../utils/toolConstants';
-import { acknowledgedAgentKey } from './useFileChanges';
 
 /** localStorage prefix for the edit operations acknowledged via Keep All (per session). */
 const CONFIRMED_EDITS_PREFIX = 'confirmed-edits-';
@@ -17,18 +13,12 @@ const CONFIRMED_EDITS_PREFIX = 'confirmed-edits-';
  */
 const LEGACY_BASELINE_PREFIXES = ['keep-all-base-', 'keep-all-anchor-'] as const;
 
-/** Cap on remembered operation fingerprints per session (oldest are dropped). */
-const MAX_CONFIRMED_EDITS = 1000;
-
 export interface UseFileChangesManagementOptions {
   currentSessionId: string | null;
   currentSessionIdRef: RefObject<string | null>;
   currentProviderRef?: RefObject<string>;
-  messages: ClaudeMessage[];
   currentProvider?: string;
   fileChangesRef?: RefObject<FileChange[]>;
-  getContentBlocks: (message: ClaudeMessage) => any[];
-  findToolResult: (toolUseId?: string, messageIndex?: number) => ToolResultBlock | null;
 }
 
 export interface FileChange {
@@ -76,17 +66,17 @@ function sameStringArray(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
-/** Merge two acknowledgement lists, keeping order and dropping duplicates. */
+/**
+ * Merge two acknowledgement lists, keeping order and dropping duplicates. Nothing
+ * is dropped: the whole session's edits are listed, so a forgotten key would
+ * bring an accepted edit back.
+ */
 function mergeAcknowledged(existing: string[], added: string[]): string[] {
   const merged = new Set(existing);
   for (const key of added) {
     merged.add(key);
   }
-  let next = Array.from(merged);
-  if (next.length > MAX_CONFIRMED_EDITS) {
-    next = next.slice(next.length - MAX_CONFIRMED_EDITS);
-  }
-  return next;
+  return Array.from(merged);
 }
 
 /**
@@ -112,11 +102,8 @@ export function useFileChangesManagement({
   currentSessionId,
   currentSessionIdRef,
   currentProviderRef,
-  messages,
   currentProvider = 'claude',
   fileChangesRef,
-  getContentBlocks,
-  findToolResult,
 }: UseFileChangesManagementOptions) {
   const transcriptIdentity = useSyncExternalStore(subscribeTranscript, getTranscriptIdentity);
   // List of processed file paths (filtered from fileChanges after Apply/Reject, persisted to localStorage)
@@ -152,12 +139,6 @@ export function useFileChangesManagement({
   // that was "last" at Keep All time), so neither an array index nor a message
   // identity can delimit it.
   const [confirmedEdits, setConfirmedEdits] = useState<string[]>([]);
-
-  // Keep All reads the committed transcript when the user acknowledges it.
-  const messagesRef = useRef(messages);
-  useLayoutEffect(() => {
-    messagesRef.current = messages;
-  }, [messages]);
 
   // Ref to always hold the latest acknowledged list, so handlers can compute and
   // persist the next list outside of the state updater.
@@ -295,24 +276,10 @@ export function useFileChangesManagement({
       return true;
     }
     const keys = collectReviewEditKeys(files);
-    // A finished agent's sidechain is only fetched once its card is expanded, so
-    // its edits may be missing from the ledger; acknowledge the agent itself.
-    // shortcut: background agents are skipped because their end is not known here;
-    // their unfetched edits still show up later, track task notifications to cover them.
-    messagesRef.current.forEach((message, index) => {
-      if (message.type !== 'assistant') return;
-      for (const block of getContentBlocks(message)) {
-        if (block?.type !== 'tool_use' || typeof block.id !== 'string') continue;
-        const toolName = normalizeToolName(block.name ?? '');
-        if (!isToolName(toolName, AGENT_TOOL_NAMES)) continue;
-        const result = findToolResult(block.id, index);
-        if (result && !isAsyncAgentInput(block.input, toolName, result)) keys.push(acknowledgedAgentKey(block.id));
-      }
-    });
     confirmEdits(keys);
     return true;
   }, [transcriptIdentity, currentSessionId, currentSessionIdRef, currentProvider, currentProviderRef, fileChangesRef,
-    reviewCodexEdits, confirmEdits, getContentBlocks, findToolResult]);
+    reviewCodexEdits, confirmEdits]);
 
   const acknowledgeLegacyDiff = (filePath: string) => {
     if (transcriptIdentity === getTranscriptIdentity() && currentSessionIdRef.current === currentSessionId && !getSessionTransitionPending()
@@ -400,26 +367,12 @@ export function useFileChangesManagement({
       if (currentProvider === 'codex') {
         nextIgnored = readReviewCheckpoint(`codex-reviewed-edits-${currentSessionId}`);
       } else {
-        // Cleanup old localStorage entries to prevent infinite growth. The session
-        // being opened is never evicted, or its Keep All would be lost on this load.
-        // shortcut: other sessions go in browser key order, not least recently used;
-        // store a timestamp per entry if users start losing marks of recent sessions.
-        // Superseded position-based baselines are dropped for every session: they
+        // Keep and Discard decisions are never evicted. Superseded position-based baselines are dropped for every session: they
         // cannot be mapped onto a rebuilt transcript and are never read back.
-        const MAX_STORED_SESSIONS = 50;
-        const ownKeys = new Set([`processed-files-${currentSessionId}`, `${CONFIRMED_EDITS_PREFIX}${currentSessionId}`]);
         try {
-          const storedKeys = Object.keys(localStorage);
-          storedKeys.filter((key) => LEGACY_BASELINE_PREFIXES.some((prefix) => key.startsWith(prefix)))
+          Object.keys(localStorage)
+            .filter((key) => LEGACY_BASELINE_PREFIXES.some((prefix) => key.startsWith(prefix)))
             .forEach((key) => localStorage.removeItem(key));
-          const keysToCheck = storedKeys.filter((key) => (
-            key.startsWith('processed-files-') || key.startsWith(CONFIRMED_EDITS_PREFIX)
-          ));
-          if (keysToCheck.length > MAX_STORED_SESSIONS) {
-            keysToCheck.filter((key) => !ownKeys.has(key))
-              .slice(0, keysToCheck.length - MAX_STORED_SESSIONS)
-              .forEach((key) => localStorage.removeItem(key));
-          }
         } catch {
           // Ignore cleanup errors
         }

@@ -44,6 +44,10 @@ export interface FileChangeSummary {
   /** First reliable line range for file-level navigation */
   lineStart?: number;
   lineEnd?: number;
+  /** Why this file must not be discarded: unreliable history, or edits whose effect or order is unknown. */
+  discardBlocked?: 'incomplete' | 'conflict';
+  /** True when this file may only be discarded on its own. */
+  batchDiscardBlocked?: boolean;
   /** All edit operations for this file (for showMultiEditDiff / undo) */
   operations: EditOperation[];
 }

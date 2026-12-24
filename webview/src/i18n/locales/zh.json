@@ -2617,6 +2617,21 @@
     "discardAllSuccess": "已撤销所有文件更改",
     "discardAllFailed": "撤销失败: {{error}}",
     "keepAllSuccess": "已保存全部，改动记录已重置",
+    "tracking": {
+      "loading": "正在加载会话编辑历史，暂时无法丢弃。",
+      "failed": "无法读取编辑历史，无法丢弃。",
+      "running": "运行或子代理仍在进行中，无法丢弃。",
+      "damaged": "部分会话记录已损坏，可能缺少编辑，无法丢弃。",
+      "missing": "缺少子代理记录，可能缺少编辑，无法丢弃。",
+      "shell": "运行过 Shell 或外部工具，其更改未被跟踪，无法全部丢弃。",
+      "unknown": "有一项编辑未指明文件，无法撤销。",
+      "excluded": "敏感文件和项目外的文件未列出。",
+      "conflict": "部分文件存在重叠、未完成或已回退的编辑，无法丢弃。"
+    },
+    "discardBlocked": {
+      "incomplete": "无法丢弃：编辑历史不完整",
+      "conflict": "无法丢弃：存在重叠、未完成或已回退的编辑"
+    },
     "multiAgentBadge": "多 Agent",
     "multiAgentEdited": "本会话有 {{count}} 个 Agent 修改过此文件，请留意合并冲突"
   },

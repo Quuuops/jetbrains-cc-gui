@@ -2617,6 +2617,21 @@
     "discardAllSuccess": "All changes discarded",
     "discardAllFailed": "Discard failed: {{error}}",
     "keepAllSuccess": "All changes kept, tracking reset",
+    "tracking": {
+      "loading": "Loading the session edit history. Discard is unavailable.",
+      "failed": "The edit history could not be read. Discard is unavailable.",
+      "running": "A run or subagent is still active. Discard is unavailable.",
+      "damaged": "Part of a transcript is damaged; edits may be missing. Discard is unavailable.",
+      "missing": "A subagent transcript is missing; edits may be missing. Discard is unavailable.",
+      "shell": "Shell or external tools ran; their changes are not tracked. Discard All is unavailable.",
+      "unknown": "An edit does not name its file. Discard is unavailable.",
+      "excluded": "Sensitive files and files outside the project are not listed.",
+      "conflict": "Some files have overlapping, unfinished or rewound edits and cannot be discarded."
+    },
+    "discardBlocked": {
+      "incomplete": "Discard unavailable: edit history is incomplete",
+      "conflict": "Discard unavailable: overlapping, unfinished or rewound edits"
+    },
     "multiAgentBadge": "Multi-agent",
     "multiAgentEdited": "{{count}} agents edited this file in this session — review carefully"
   },

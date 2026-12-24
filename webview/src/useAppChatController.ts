@@ -584,7 +584,7 @@ export const useAppChatController = ({
   const {
     findToolResult, getToolResultRaw,
     fileChangeMgmt,
-    filteredFileChanges, subagents, allSubagents, globalTodos, rewindableMessages, sessionTitle, resolvedSessionTitle,
+    filteredFileChanges, trackingNotices, subagents, allSubagents, globalTodos, rewindableMessages, sessionTitle, resolvedSessionTitle,
   } = useChatComputations({
     t, messages, mergedMessages, subagentHistories, customSessionTitle, restoredSessionTitle,
     streamingActive, currentProvider,
@@ -641,7 +641,7 @@ export const useAppChatController = ({
     // Computed message data
     sessionTitle, mergedMessages, getMessageText, getContentBlocks,
     findToolResult, getToolResultRaw, subagents, allSubagents, globalTodos,
-    filteredFileChanges, rewindableMessages,
+    filteredFileChanges, trackingNotices, rewindableMessages,
     subagentHistoryCtxValue, sessionIdCtxValue,
     startupHistoryLoadState,
     // Refs

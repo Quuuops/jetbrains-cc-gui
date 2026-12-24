@@ -2174,6 +2174,21 @@
     "discardAllSuccess": "已撤銷所有檔案更改",
     "discardAllFailed": "撤銷失敗: {{error}}",
     "keepAllSuccess": "已保存全部，改動記錄已重置",
+    "tracking": {
+      "loading": "正在載入工作階段編輯歷史，暫時無法捨棄。",
+      "failed": "無法讀取編輯歷史，無法捨棄。",
+      "running": "執行或子代理仍在進行中，無法捨棄。",
+      "damaged": "部分對話記錄已損毀，可能缺少編輯，無法捨棄。",
+      "missing": "缺少子代理記錄，可能缺少編輯，無法捨棄。",
+      "shell": "執行過 Shell 或外部工具，其變更未被追蹤，無法全部捨棄。",
+      "unknown": "有一項編輯未指明檔案，無法捨棄。",
+      "excluded": "敏感檔案和專案外的檔案未列出。",
+      "conflict": "部分檔案存在重疊、未完成或已回退的編輯，無法捨棄。"
+    },
+    "discardBlocked": {
+      "incomplete": "無法捨棄：編輯歷史不完整",
+      "conflict": "無法捨棄：存在重疊、未完成或已回退的編輯"
+    },
     "multiAgentBadge": "多 Agent",
     "multiAgentEdited": "本會話有 {{count}} 個 Agent 修改過此檔案，請留意合併衝突"
   },

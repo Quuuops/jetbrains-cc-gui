@@ -99,9 +99,9 @@ public class EditableDiffHandlerTest {
         this.assertDecisionKeepsItsOrigin("reviewed-chat", false, "reviewed\n", "reviewed\n", false, false);
     }
 
-    /** Rejecting a text review cannot replace a later edit with the old baseline. */
+    /** Rejecting a text review submits the reviewed baseline instead of writing by itself. */
     @Test
-    public void refusesToRejectATextReviewAfterTheDiskChanges() throws Exception {
+    public void submitsATextRejectionWithTheReviewedBaseline() throws Exception {
         this.assertDecisionKeepsItsOrigin(null, false, "reviewed\n", null, false, true);
     }
 
@@ -288,7 +288,8 @@ public class EditableDiffHandlerTest {
                 }
             };
             CompletableFuture<DiffResult> decision = new CompletableFuture<>();
-            EditableDiffHandler handler = new EditableDiffHandler(context, new Gson(), bridge, files) {
+            List<JsonObject> undos = new ArrayList<>();
+            EditableDiffHandler handler = new EditableDiffHandler(context, new Gson(), bridge, files, undos::add) {
                 @Override
                 void showEditableDiff(String filePath, String requestedPath, JsonArray operations, String status,
                                       boolean nativePatch, JsonObject origin) {
@@ -297,11 +298,11 @@ public class EditableDiffHandlerTest {
                             : new EditableDiffHandler.ReviewedFile(reviewedContent, reviewedContent, StandardCharsets.UTF_8);
                     assertEquals(useNativePatch, nativePatch);
                     if (nativePatch) {
-                        decision.thenAccept(result -> this.handleNativeDiffResult(result, filePath, requestedPath,
+                        decision.thenAccept(result -> this.handleDiffResult(result, filePath, requestedPath,
                                 operations, status, origin, snapshot));
                     } else {
-                        var textDiff = new EditableDiffHandler.ContentSnapshot("original\n", reviewedContent, false, snapshot);
-                        decision.thenAccept(result -> this.handleTextDiffResult(result, filePath, requestedPath, textDiff, origin));
+                        decision.thenAccept(result -> this.handleDiffResult(result, filePath, requestedPath,
+                                operations, status, origin, snapshot));
                     }
                 }
             };
@@ -320,6 +321,14 @@ public class EditableDiffHandlerTest {
             context.setSession(current);
             Files.writeString(reviewedPath, "later edit\n");
             decision.complete(reject ? DiffResult.reject() : DiffResult.apply(proposal));
+            if (reject) {
+                // Rejecting hands the reviewed baseline to the undo handler, which refuses later disk changes.
+                assertEquals(1, undos.size());
+                assertTrue(receipts.isEmpty());
+                assertEquals(reviewedContent, undos.get(0).get("expectedContent").getAsString());
+                assertEquals("later edit\n", Files.readString(reviewedPath));
+                return;
+            }
             queued.remove(0).run();
             assertEquals(1, receipts.size());
             JsonObject receipt = receipts.get(0);
@@ -331,8 +340,8 @@ public class EditableDiffHandlerTest {
                 assertEquals("open-transcript", receipt.get("transcriptIdentity").getAsString());
             }
             assertEquals(requestedPath, receipt.get("filePath").getAsString());
-            assertEquals(reject ? "REJECT" : "APPLY", receipt.get("action").getAsString());
-            assertEquals(reject || failWrite || !EditableDiffHandler.sameReviewedContent(reviewedContent, proposal), receipt.has("error"));
+            assertEquals("APPLY", receipt.get("action").getAsString());
+            assertEquals(failWrite || !EditableDiffHandler.sameReviewedContent(reviewedContent, proposal), receipt.has("error"));
             assertEquals("later edit\n", Files.readString(reviewedPath));
             assertEquals("other chat\n", Files.readString(secondTarget));
         } finally {
@@ -384,7 +393,7 @@ public class EditableDiffHandlerTest {
                     assertTrue(nativePatch);
                     assertEquals(first.resolve("renamed.ts").toString(), filePath);
                     shownOperations.add(operations);
-                    decision.thenAccept(result -> this.handleNativeDiffResult(result, filePath, requestedPath,
+                    decision.thenAccept(result -> this.handleDiffResult(result, filePath, requestedPath,
                             operations, status, reviewOrigin, new EditableDiffHandler.ReviewedFile("edited\n", "edited\n", StandardCharsets.UTF_8)));
                 }
             };

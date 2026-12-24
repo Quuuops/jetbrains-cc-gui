@@ -3,6 +3,7 @@ package com.github.claudecodegui.handler;
 import com.github.claudecodegui.handler.core.BaseMessageHandler;
 import com.github.claudecodegui.handler.core.HandlerContext;
 
+import com.github.claudecodegui.handler.history.SessionDiscardGuard;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.application.ApplicationManager;
@@ -74,6 +75,14 @@ public class RewindHandler extends BaseMessageHandler {
                 }
                 if ((cwd == null || cwd.isEmpty()) && context.getProject() != null) {
                     cwd = context.getProject().getBasePath();
+                }
+
+                try {
+                    new SessionDiscardGuard(context).authorizeRewind(sessionId);
+                } catch (IllegalArgumentException refused) {
+                    LOG.warn("[RewindHandler] Rewind refused: " + refused.getMessage());
+                    showError(refused.getMessage());
+                    return;
                 }
 
                 // Call the SDK to rewind files

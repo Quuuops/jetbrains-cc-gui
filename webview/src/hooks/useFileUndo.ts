@@ -67,12 +67,13 @@ export function useFileUndo({ sessionId, provider, sessionIdRef, providerRef, on
 
   const openDiff = useCallback((file: FileChangeSummary) => {
     if (canSubmit()) {
-      showEditableDiff(file.filePath, file.operations, file.status, origin.transcriptIdentity);
+      showEditableDiff(file.filePath, file.operations, file.status, origin.transcriptIdentity, file.discardBlocked !== undefined);
     }
   }, [canSubmit, origin]);
 
   const submit = useCallback((kind: PendingUndo['kind'], files: FileChangeSummary[]) => {
     if (!files.length || !canSubmit()) return;
+    if (files.some(file => file.discardBlocked || (kind === 'batch' && file.batchDiscardBlocked))) return;
     const paths = new Set(files.map(file => file.filePath));
     for (const request of pending.current.values()) {
       if (request.kind === 'batch' && isCurrentOrigin(request.origin, sessionId, provider, transcript)) return;

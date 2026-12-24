@@ -62,6 +62,7 @@ export interface ChatScreenProps {
   subagents: SubagentList;
   globalTodos: TodoItem[];
   filteredFileChanges: FileChangeList;
+  trackingNotices?: StatusPanelProps['trackingNotices'];
   subagentHistoryCtxValue: SubagentHistoryMap;
   sessionIdCtxValue: { currentSessionId: string | null; currentProvider: string };
   startupHistoryLoadState: StartupHistoryLoadState | null;
@@ -171,7 +172,7 @@ export interface ChatScreenProps {
  */
 export const ChatScreen = ({
   mergedMessages, sessionTitle, getMessageText, getContentBlocks, findToolResult, getToolResultRaw,
-  subagents, globalTodos, filteredFileChanges,
+  subagents, globalTodos, filteredFileChanges, trackingNotices,
   subagentHistoryCtxValue, sessionIdCtxValue, startupHistoryLoadState,
   chatInputRef, messagesContainerRef, messagesEndRef, inputAreaRef,
   messageNodeMapRef, userCollapsedRef, messageListRef, isAutoScrollingRef,
@@ -413,6 +414,7 @@ export const ChatScreen = ({
         <StatusPanel
           todos={globalTodos}
           fileChanges={filteredFileChanges}
+          trackingNotices={trackingNotices}
           subagents={subagents}
           subagentHistories={subagentHistories}
           currentSessionId={currentSessionId}

@@ -31,6 +31,14 @@ import {
   type LedgerOp,
 } from '../utils/sessionFileLedger';
 import {
+  canonicalPath,
+  hasAmbiguousOrder,
+  isTrackablePath,
+  sortByEffectTime,
+  type EditTracking,
+  type SessionEditRecord,
+} from '../utils/sessionEditHistory';
+import {
   FILE_TOUCH_TTL_MS,
   getDistinctActorsForPath,
   loadFileTouchMap,
@@ -96,9 +104,8 @@ export function editOperationKey(op: {
 }
 
 /**
- * Entry stored next to the edit fingerprints when Keep All acknowledges a
- * finished subagent: its sidechain transcript loads lazily (only once its card
- * is expanded), so edits it made may not be in the ledger to fingerprint yet.
+ * Earlier releases stored this next to the edit fingerprints to acknowledge a
+ * subagent whose edits were not loaded yet; those decisions are still honoured.
  */
 export function acknowledgedAgentKey(toolUseId: string): string {
   return `agent:${toolUseId}`;
@@ -480,6 +487,42 @@ function collectFromSubagentHistories(
   }
 }
 
+/** Recorded calls in the order their effects happened, in the shape of live ones. */
+function toRecordedInputs(records: SessionEditRecord[], acknowledged: Set<string> | undefined): FileToolInput[] {
+  return sortByEffectTime(records)
+    .filter(record => record.result && record.input && !acknowledged?.has(acknowledgedAgentKey(record.agentId)))
+    .map(record => ({
+      sourceId: record.agentId === 'main' ? 'main' : `subagent:${record.agentId}`,
+      toolUseId: record.toolUseId,
+      toolName: normalizeToolName(record.name),
+      rawName: record.name,
+      input: record.input as Record<string, unknown>,
+      result: record.result,
+      agentId: record.agentId,
+    }));
+}
+
+/** Files whose current content cannot be derived from the recorded edits with certainty. */
+function findConflictingFiles(ops: LedgerOp[], records: SessionEditRecord[], root: string | undefined): Set<string> {
+  const byId = new Map(records.map(record => [record.toolUseId, record]));
+  const byFile = new Map<string, SessionEditRecord[]>();
+  for (const op of ops) {
+    const record = op.toolUseId ? byId.get(op.toolUseId) : undefined;
+    if (!record) continue;
+    const key = canonicalPath(op.filePath, root);
+    byFile.set(key, [...byFile.get(key) ?? [], record]);
+  }
+  // A call without a result may or may not have changed its file.
+  for (const record of records) {
+    const path = !record.result && record.input ? extractFilePath(record.input) : null;
+    const key = path ? canonicalPath(path, root) : null;
+    if (key && byFile.has(key)) byFile.set(key, [...byFile.get(key) ?? [], { ...record, rewound: true }]);
+  }
+  return new Set([...byFile]
+    .filter(([, edits]) => edits.some(edit => edit.rewound) || hasAmbiguousOrder(edits))
+    .map(([key]) => key));
+}
+
 interface UseFileChangesParams {
   messages: ClaudeMessage[];
   getContentBlocks: (message: ClaudeMessage) => ClaudeContentBlock[];
@@ -491,6 +534,8 @@ interface UseFileChangesParams {
   confirmedEditKeys?: Set<string>;
   /** Background agent sidechain transcripts — their Edit/Write tools must also count */
   subagentHistories?: Record<string, SubagentHistoryResponse>;
+  /** Claude only: the whole session's edits read from disk, and whether they are reliable */
+  editTracking?: EditTracking;
   /** Current chat tab session id — for cross-tab multi-agent marks */
   currentSessionId?: string | null;
   currentProvider?: string;
@@ -547,9 +592,11 @@ export function useFileChanges({
   ignoredLedgerKeys,
   confirmedEditKeys,
   subagentHistories,
+  editTracking,
   currentSessionId = null,
   currentProvider = 'claude',
 }: UseFileChangesParams): FileChangeSummary[] {
+  const history = editTracking?.history;
   // Two-stage memo (inputs → ops → summaries) with structural caching so that
   // streaming text updates do not rebuild the ledger.
   const cache = useMemo(() => ({ inputs: [] as FileToolInput[], ops: [] as LedgerOp[] }),
@@ -562,8 +609,15 @@ export function useFileChanges({
       collectFromSubagentHistories(collected, subagentHistories, confirmedEditKeys);
     }
 
+    // The recorded history leads; live calls only add what it does not hold yet.
+    const recorded = history ? toRecordedInputs(history.records, confirmedEditKeys) : [];
+    const recordedIds = new Set(history?.records.filter(record => record.result).map(record => record.toolUseId));
+    const withheld = new Set(history?.excluded);
+    const live = collected.filter(input => !input.toolUseId
+      || !(recordedIds.has(input.toolUseId) || withheld.has(input.toolUseId)));
+
     const unique = new Map<string | FileToolInput, FileToolInput>();
-    for (const input of collected) {
+    for (const input of [...recorded, ...live]) {
       const key = input.toolUseId ? JSON.stringify([input.sourceId, input.toolUseId]) : input;
       unique.set(key, input);
     }
@@ -578,7 +632,7 @@ export function useFileChanges({
       cache.inputs = next;
     }
     return cache.inputs;
-  }, [messages, getContentBlocks, findToolResult, subagentHistories, confirmedEditKeys, cache]);
+  }, [messages, getContentBlocks, findToolResult, subagentHistories, confirmedEditKeys, history, cache]);
 
   const ops = useMemo(() => {
     const collected: LedgerOp[] = [];
@@ -615,8 +669,24 @@ export function useFileChanges({
         )),
       }))
       : builtSummaries;
-    return { summaries };
-  }, [ops, confirmedEditKeys, currentProvider]);
+    if (!editTracking) return { summaries };
+
+    const root = history?.roots[0];
+    const conflicts = findConflictingFiles(visibleOps, history?.records ?? [], root);
+    const recordedIds = new Set(history?.records.map(record => record.toolUseId));
+    // A finished edit that the history does not hold yet means the history is behind.
+    const behind = visibleOps.some(op => !op.toolUseId || !recordedIds.has(op.toolUseId));
+    return {
+      summaries: summaries
+        .filter(summary => isTrackablePath(summary.filePath, history?.roots ?? []))
+        .map((summary): FileChangeSummary => ({
+          ...summary,
+          discardBlocked: editTracking.blockAll || behind ? 'incomplete'
+            : conflicts.has(canonicalPath(summary.filePath, root)) ? 'conflict' : undefined,
+          batchDiscardBlocked: editTracking.blockBatch,
+        })),
+    };
+  }, [ops, confirmedEditKeys, currentProvider, editTracking, history]);
 
   // Only the cross-tab metadata is asynchronous. A new render must expose its
   // own ledger immediately, including when a bridge callback reads it at commit.

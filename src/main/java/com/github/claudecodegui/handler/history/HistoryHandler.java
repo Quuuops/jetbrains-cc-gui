@@ -31,6 +31,7 @@ public class HistoryHandler extends BaseMessageHandler {
             "deep_search_history", // Deep search (clear cache and reload)
             "load_subagent_session", // Load Claude Code sidechain Agent process log
             "load_subagent_statuses", // Load lightweight Codex subagent statuses
+            "load_session_edits", // Collect Claude file edits from all session transcripts
             "convert_to_cli_session", // Convert sidechain session to CLI-recognizable session
             "load_restored_history",
             "cancel_restored_history"
@@ -68,6 +69,7 @@ public class HistoryHandler extends BaseMessageHandler {
     private final HistoryMessageInjector historyMessageInjector;
     private final HistoryMetadataService historyMetadataService;
     private final SubagentHistoryService subagentHistoryService;
+    private final SessionEditHistoryService sessionEditHistoryService;
     private final SessionConversionService sessionConversionService;
 
     public HistoryHandler(HandlerContext context) {
@@ -79,6 +81,7 @@ public class HistoryHandler extends BaseMessageHandler {
         this.historyMessageInjector = new HistoryMessageInjector(context);
         this.historyMetadataService = new HistoryMetadataService(context, nodeJsServiceCaller);
         this.subagentHistoryService = new SubagentHistoryService(context);
+        this.sessionEditHistoryService = new SessionEditHistoryService(context);
         this.sessionConversionService = new SessionConversionService(context);
     }
 
@@ -192,6 +195,9 @@ public class HistoryHandler extends BaseMessageHandler {
             case "load_subagent_statuses":
                 LOG.debug("[HistoryHandler] Processing: load_subagent_statuses");
                 subagentHistoryService.handleLoadSubagentStatuses(content);
+                return true;
+            case "load_session_edits":
+                sessionEditHistoryService.handleLoadSessionEdits(content);
                 return true;
             case "convert_to_cli_session":
                 LOG.debug("[HistoryHandler] 处理: convert_to_cli_session");

@@ -2156,6 +2156,21 @@
     "discardAllSuccess": "Tous les changements annulés",
     "discardAllFailed": "Échec de l'annulation: {{error}}",
     "keepAllSuccess": "Tous les changements conservés, suivi réinitialisé",
+    "tracking": {
+      "loading": "Chargement de l’historique des modifications. Annulation indisponible.",
+      "failed": "Impossible de lire l’historique des modifications. Annulation indisponible.",
+      "running": "Une exécution ou un sous-agent est encore actif. Annulation indisponible.",
+      "damaged": "Une transcription est partiellement endommagée ; des modifications peuvent manquer. Annulation indisponible.",
+      "missing": "La transcription d’un sous-agent est absente ; des modifications peuvent manquer. Annulation indisponible.",
+      "shell": "Des outils shell ou externes ont été exécutés ; leurs modifications ne sont pas suivies. Tout annuler est indisponible.",
+      "unknown": "Une modification n’indique pas son fichier. L’annulation est indisponible.",
+      "excluded": "Les fichiers sensibles et hors du projet ne sont pas listés.",
+      "conflict": "Certains fichiers ont des modifications concurrentes, inachevées ou rembobinées et ne peuvent pas être annulés."
+    },
+    "discardBlocked": {
+      "incomplete": "Annulation indisponible : historique incomplet",
+      "conflict": "Annulation indisponible : modifications concurrentes, inachevées ou rembobinées"
+    },
     "multiAgentBadge": "Multi-agents",
     "multiAgentEdited": "{{count}} agents ont modifié ce fichier dans cette session — vérifiez attentivement"
   },

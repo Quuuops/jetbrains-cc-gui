@@ -155,6 +155,9 @@ interface Window {
   /** Identifies or invalidates a commit-bound repaint when the page changes sessions first. */
   __historySurfaceRefreshEpoch?: number;
 
+  /** Chunked reply to load_session_edits. */
+  onSessionEditsChunk?: (transferId: string, chunk: string, isFinal: string | boolean) => void;
+
   /**
    * Subagent sidechain history callback.
    */

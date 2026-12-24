@@ -1,11 +1,12 @@
 package com.github.claudecodegui.handler.file;
 
-import com.github.claudecodegui.util.ProjectPathUtils;
+import com.github.claudecodegui.util.FileAccessPolicy;
 import com.github.claudecodegui.util.WslPathUtil;
 import com.github.claudecodegui.util.FileChangeUndoPlan;
 import com.github.claudecodegui.util.LineSeparatorUtil;
 import com.github.claudecodegui.handler.core.BaseMessageHandler;
 import com.github.claudecodegui.handler.core.HandlerContext;
+import com.github.claudecodegui.handler.history.SessionDiscardGuard;
 import com.github.claudecodegui.i18n.ClaudeCodeGuiBundle;
 
 import com.google.gson.Gson;
@@ -32,6 +33,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -49,9 +51,16 @@ public class UndoFileHandler extends BaseMessageHandler {
         "undo_all_file_changes"
     };
 
+    private final SessionDiscardGuard guard;
+
     /** Creates the session file undo handler. */
     public UndoFileHandler(HandlerContext context) {
+        this(context, new SessionDiscardGuard(context));
+    }
+
+    UndoFileHandler(HandlerContext context, SessionDiscardGuard guard) {
         super(context);
+        this.guard = guard;
     }
 
     /** Returns the supported undo requests. */
@@ -75,7 +84,7 @@ public class UndoFileHandler extends BaseMessageHandler {
         return false;
     }
 
-    /** Validates the undo target against project content roots. */
+    /** Validates the undo target: a non-sensitive file in the project, reached without links. */
     private boolean isValidFilePath(String filePath) {
         Project project = this.context.getProject();
         if (project == null) {
@@ -83,10 +92,10 @@ public class UndoFileHandler extends BaseMessageHandler {
             return false;
         }
         String resolved = this.resolveFilePath(filePath);
-        boolean isValid = ProjectPathUtils.isPathWithinProject(project, resolved)
+        boolean isValid = FileAccessPolicy.isAccessible(project, resolved)
                 && !Files.isDirectory(Path.of(resolved));
         if (!isValid) {
-            LOG.warn("[UndoFileHandler] File path outside project directory: " + filePath);
+            LOG.warn("[UndoFileHandler] File path is outside the project, sensitive or linked: " + filePath);
         }
         return isValid;
     }
@@ -128,18 +137,25 @@ public class UndoFileHandler extends BaseMessageHandler {
             // Plan on the pooled thread. IDE writes verify their snapshots
             // again on the EDT just before changing the file.
             String replyPath = resultFilePath;
+            JsonElement sessionId = request.get("sessionId");
+            String claimedSessionId = sessionId == null || sessionId.isJsonNull() ? null : sessionId.getAsString();
             ApplicationManager.getApplication().executeOnPooledThread(() -> {
                 try {
                     boolean nativeOperations = this.hasNativeOperations(operations);
+                    SessionDiscardGuard.Authorization authorization = this.guard.authorize(claimedSessionId, false);
+                    authorization.verify(new SessionDiscardGuard.Target(undoPath, status, operations));
                     if (nativeOperations || "A".equals(status)) {
-                        this.restoreNativeEdits(undoPath, status, this.resolveOperationPaths(operations, workingDirectory), expectedContent, !nativeOperations);
+                        JsonArray resolved = this.resolveOperationPaths(operations, workingDirectory);
+                        this.restoreNativeEdits(undoPath, status, resolved, expectedContent, !nativeOperations,
+                                this.safetyCheck(authorization, undoPath, resolved));
                     } else if ("M".equals(status)) {
                         // Modified file: reverse the edits
                         if (operations == null || operations.isEmpty()) {
                             this.sendError(replyPath, "No operations to undo", receipt);
                             return;
                         }
-                        this.reverseEdits(undoPath, operations);
+                        this.reverseEdits(undoPath, operations, expectedContent,
+                                this.safetyCheck(authorization, undoPath, operations));
                     } else {
                         this.sendError(replyPath, "Unknown file status: " + status, receipt);
                         return;
@@ -184,6 +200,14 @@ public class UndoFileHandler extends BaseMessageHandler {
                 JsonArray successfulFiles = new JsonArray();
                 StringBuilder errors = new StringBuilder();
                 Error fatal = null;
+                SessionDiscardGuard.Authorization authorization;
+                try {
+                    authorization = this.guard.authorize(null, true);
+                } catch (RuntimeException refused) {
+                    this.logUndoFailure("[UndoFileHandler] Batch undo refused: " + refused.getMessage(), refused);
+                    this.sendAllError(refused.getMessage(), successfulFiles, receipt);
+                    return;
+                }
 
                 for (int i = 0; i < files.size() && fatal == null; i++) {
                     String filePath = null;
@@ -205,11 +229,15 @@ public class UndoFileHandler extends BaseMessageHandler {
                             throw new IllegalArgumentException("Invalid path (outside project)");
                         }
                         boolean nativeOperations = this.hasNativeOperations(operations);
+                        authorization.verify(new SessionDiscardGuard.Target(undoPath, status, operations));
                         if (nativeOperations || "A".equals(status)) {
-                            this.restoreNativeEdits(undoPath, status, this.resolveOperationPaths(operations, workingDirectory), null, !nativeOperations);
+                            JsonArray resolved = this.resolveOperationPaths(operations, workingDirectory);
+                            this.restoreNativeEdits(undoPath, status, resolved, null, !nativeOperations,
+                                    this.safetyCheck(authorization, undoPath, resolved));
                         } else if ("M".equals(status)) {
                             // Modified file: reverse the edits
-                            this.reverseEdits(undoPath, operations);
+                            this.reverseEdits(undoPath, operations, null,
+                                    this.safetyCheck(authorization, undoPath, operations));
                         } else {
                             throw new IllegalArgumentException("Unknown file status: " + status);
                         }
@@ -242,7 +270,25 @@ public class UndoFileHandler extends BaseMessageHandler {
         }
     }
 
-    private void reverseEdits(String filePath, JsonArray operations) throws Exception {
+    /** Re-evaluates the history and every affected path, to be run right before each write. */
+    private Runnable safetyCheck(SessionDiscardGuard.Authorization authorization, String filePath, JsonArray operations) {
+        List<String> paths = new ArrayList<>(List.of(filePath));
+        for (var element : operations) {
+            JsonElement source = element.getAsJsonObject().get("moveFrom");
+            if (source != null && !source.isJsonNull() && !source.getAsString().isEmpty()) {
+                paths.add(source.getAsString());
+            }
+        }
+        return () -> {
+            authorization.recheck();
+            if (!paths.stream().allMatch(this::isValidFilePath)) {
+                throw new IllegalArgumentException("A file of this change is no longer safe to write");
+            }
+        };
+    }
+
+    private void reverseEdits(String filePath, JsonArray operations, JsonElement expectedContent, Runnable safety)
+            throws Exception {
         Path path = Path.of(filePath);
         byte[] diskSnapshot = readDiskSnapshot(path);
         VirtualFile file = LocalFileSystem.getInstance().refreshAndFindFileByPath(WslPathUtil.toVfsPath(filePath));
@@ -259,8 +305,9 @@ public class UndoFileHandler extends BaseMessageHandler {
 
         // Document reads need a read lock; plan computation stays off the EDT.
         String currentText = ApplicationManager.getApplication().runReadAction((Computable<String>) document::getText);
-        UndoSnapshot snapshot = new UndoSnapshot(diskSnapshot, document, currentText);
+        UndoSnapshot snapshot = new UndoSnapshot(diskSnapshot, document, currentText, null, safety);
         snapshot.verifyEditorBaseline(file.getCharset());
+        verifyReviewedContent(currentText, expectedContent);
         String baseline = FileChangeUndoPlan.rebuild(filePath, currentText, operations).content();
         this.writeUndoDocument(path, snapshot, baseline);
         file.refresh(false, false);
@@ -295,9 +342,10 @@ public class UndoFileHandler extends BaseMessageHandler {
         return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
     }
 
-    record UndoSnapshot(byte[] diskContent, Document document, String editorContent, Object expectedFileKey) {
+    record UndoSnapshot(byte[] diskContent, Document document, String editorContent, Object expectedFileKey,
+                        Runnable safetyCheck) {
         UndoSnapshot(byte[] diskContent, Document document, String editorContent) {
-            this(diskContent, document, editorContent, null);
+            this(diskContent, document, editorContent, null, () -> { });
         }
 
         void verifyEditorBaseline(Charset charset) {
@@ -308,6 +356,7 @@ public class UndoFileHandler extends BaseMessageHandler {
         }
 
         void verify(Path path) {
+            this.safetyCheck.run();
             try {
                 // The IDE buffer can still be unchanged while the CLI is writing to disk.
                 if ((this.expectedFileKey == null || this.expectedFileKey.equals(fileKey(path)))
@@ -348,11 +397,7 @@ public class UndoFileHandler extends BaseMessageHandler {
     }
 
     private String resolveFilePath(String filePath, String workingDirectory) {
-        Path path = Path.of(WslPathUtil.toVfsPath(filePath));
-        if (!path.isAbsolute()) {
-            path = Path.of(WslPathUtil.toVfsPath(workingDirectory)).resolve(path);
-        }
-        return path.normalize().toString();
+        return FileAccessPolicy.resolve(filePath, workingDirectory).toString();
     }
 
     private JsonArray resolveOperationPaths(JsonArray operations, String workingDirectory) {
@@ -371,7 +416,8 @@ public class UndoFileHandler extends BaseMessageHandler {
         return false;
     }
 
-    void restoreNativeEdits(String filePath, String status, JsonArray operations, JsonElement expectedContent, boolean legacyCreation) throws Exception {
+    void restoreNativeEdits(String filePath, String status, JsonArray operations, JsonElement expectedContent,
+                            boolean legacyCreation, Runnable safety) throws Exception {
         if (!List.of("A", "M", "D", "R").contains(status == null ? "" : status)) {
             throw new IllegalArgumentException("Unknown file status: " + status);
         }
@@ -397,7 +443,7 @@ public class UndoFileHandler extends BaseMessageHandler {
         String currentContent = document != null
                 ? ApplicationManager.getApplication().runReadAction((Computable<String>) document::getText)
                 : diskContent;
-        UndoSnapshot snapshot = new UndoSnapshot(diskSnapshot, document, currentContent);
+        UndoSnapshot snapshot = new UndoSnapshot(diskSnapshot, document, currentContent, null, safety);
         snapshot.verifyEditorBaseline(charset);
         verifyReviewedContent(diskContent, expectedContent);
         FileChangeUndoPlan plan = FileChangeUndoPlan.rebuildForReview(currentPath.toString(), currentContent, operations, status, legacyCreation);
@@ -458,7 +504,7 @@ public class UndoFileHandler extends BaseMessageHandler {
             // If identity cannot be verified, keep both files and report the undo failure.
             if (restoredKey != null) {
                 try {
-                    this.deleteDiskFile(original, new UndoSnapshot(content.getBytes(charset), null, null, restoredKey));
+                    this.deleteDiskFile(original, new UndoSnapshot(content.getBytes(charset), null, null, restoredKey, () -> { }));
                 } catch (IOException | RuntimeException rollbackFailure) {
                     failure.addSuppressed(rollbackFailure);
                 }

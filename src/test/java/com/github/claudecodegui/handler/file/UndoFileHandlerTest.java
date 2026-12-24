@@ -1,6 +1,7 @@
 package com.github.claudecodegui.handler.file;
 
 import com.github.claudecodegui.handler.core.HandlerContext;
+import com.github.claudecodegui.handler.history.SessionDiscardGuard;
 import com.github.claudecodegui.session.ClaudeSession;
 import com.github.claudecodegui.util.FileChangeUndoPlan;
 import com.google.gson.JsonArray;
@@ -185,10 +186,23 @@ public class UndoFileHandlerTest {
             ClaudeSession session = new ClaudeSession(null, null, null, null);
             session.setCwd(first.toString());
             context.setSession(session);
-            UndoFileHandler handler = new UndoFileHandler(context) {
+            // History verification has its own tests; this one covers routing and path resolution.
+            SessionDiscardGuard permissive = new SessionDiscardGuard(context) {
+                @Override
+                public Authorization authorize(String claimedSessionId, boolean batch) {
+                    return new Authorization() {
+                        @Override
+                        public void verify(Target target) { }
+
+                        @Override
+                        public void recheck() { }
+                    };
+                }
+            };
+            UndoFileHandler handler = new UndoFileHandler(context, permissive) {
                 @Override
                 void restoreNativeEdits(String filePath, String status, JsonArray operations, JsonElement expectedContent,
-                                        boolean legacyCreation) throws Exception {
+                                        boolean legacyCreation, Runnable safety) throws Exception {
                     // Replace only the IDE filesystem adapter; routing and queued resolution stay real.
                     Path file = Path.of(filePath);
                     FileChangeUndoPlan plan = FileChangeUndoPlan.rebuildForReview(filePath, Files.readString(file), operations, status, legacyCreation);
@@ -389,7 +403,7 @@ public class UndoFileHandlerTest {
         JsonArray operations = new JsonArray();
         operations.add(op);
         assertThrows(IllegalArgumentException.class,
-                () -> handler.restoreNativeEdits("src/file.ts", "R", operations, null, false));
+                () -> handler.restoreNativeEdits("src/file.ts", "R", operations, null, false, () -> { }));
     }
 
     /** Undo runs on a pooled thread, where the platform asserts a read action around this lookup. */

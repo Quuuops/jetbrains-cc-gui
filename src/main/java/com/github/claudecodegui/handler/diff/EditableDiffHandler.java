@@ -4,6 +4,7 @@ import com.github.claudecodegui.bridge.NodeDetector;
 import com.github.claudecodegui.i18n.ClaudeCodeGuiBundle;
 import com.github.claudecodegui.handler.core.HandlerContext;
 import com.github.claudecodegui.util.ContentRebuildUtil;
+import com.github.claudecodegui.util.FileAccessPolicy;
 import com.github.claudecodegui.util.FileChangeUndoPlan;
 import com.github.claudecodegui.util.LineSeparatorUtil;
 import com.github.claudecodegui.util.WslPathUtil;
@@ -15,7 +16,6 @@ import com.intellij.diff.DiffContentFactory;
 import com.intellij.diff.DiffManager;
 import com.intellij.diff.requests.SimpleDiffRequest;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
@@ -141,12 +141,8 @@ public class EditableDiffHandler implements DiffActionHandler {
 
             InteractiveDiffManager.showInteractiveDiff(this.context.getProject(), request)
                     .thenAccept(result -> {
-                        if (nativePatch) {
-                            this.handleNativeDiffResult(result, filePath, requestedPath, operations, status, reviewOrigin,
-                                    snapshot.reviewedFile());
-                        } else {
-                            this.handleTextDiffResult(result, filePath, requestedPath, snapshot, reviewOrigin);
-                        }
+                        this.handleDiffResult(result, filePath, requestedPath, operations, status, reviewOrigin,
+                                snapshot.reviewedFile());
                     })
                     .exceptionally(e -> {
                         LOG.error("Error in interactive diff: " + e.getMessage(), e);
@@ -276,23 +272,6 @@ public class EditableDiffHandler implements DiffActionHandler {
         return joined.toString();
     }
 
-    void handleTextDiffResult(DiffResult result, String filePath, String requestedPath, ContentSnapshot snapshot, JsonObject reviewOrigin) {
-        this.finishDiffReview(result, filePath, requestedPath, reviewOrigin, snapshot.reviewedFile(), () -> {
-            if (!snapshot.isNewFile()) {
-                this.writeEditedProposal(filePath, snapshot.reviewedFile(), snapshot.originalContent());
-                return;
-            }
-            ReviewedFile reviewedFile = snapshot.reviewedFile();
-            VirtualFile file = this.findUnchangedReviewedFile(Path.of(filePath), reviewedFile);
-            var documents = FileDocumentManager.getInstance();
-            Document document = documents.getCachedDocument(file);
-            if (document != null && documents.isDocumentUnsaved(document)) {
-                throw new IOException(ClaudeCodeGuiBundle.message("diff.reviewContentChanged"));
-            }
-            WriteAction.run(() -> file.delete(this));
-        });
-    }
-
     private boolean hasNativeOperations(JsonArray operations) {
         for (var element : operations) {
             if (element.isJsonObject() && element.getAsJsonObject().has("fileChangeKind")) {
@@ -348,12 +327,30 @@ public class EditableDiffHandler implements DiffActionHandler {
         JsonArray ledgerKeys = new JsonArray();
         keys.forEach(ledgerKeys::add);
         origin.add("ledgerKeys", ledgerKeys);
+        var discardBlocked = request.get("discardBlocked");
+        if (discardBlocked != null && discardBlocked.getAsBoolean()) {
+            origin.addProperty("discardBlocked", true);
+        }
         return origin;
     }
 
-    void handleNativeDiffResult(DiffResult result, String filePath, String requestedPath,
-                                JsonArray operations, String status, JsonObject reviewOrigin, ReviewedFile reviewedFile) {
+    /** Rejecting discards edits, which is unsafe when their history is incomplete or conflicting. */
+    private boolean refuseBlockedReject(DiffResult result, String requestedPath, JsonObject reviewOrigin) {
+        if (!result.isRejected() || !reviewOrigin.has("discardBlocked")) {
+            return false;
+        }
+        this.browserBridge.sendDiffResult(requestedPath, "REJECT", null,
+                "Discard unavailable: the edit history of this file is incomplete or conflicting", reviewOrigin);
+        return true;
+    }
+
+    /** Rejecting always goes through the undo handler, which decides whether discarding is safe. */
+    void handleDiffResult(DiffResult result, String filePath, String requestedPath,
+                          JsonArray operations, String status, JsonObject reviewOrigin, ReviewedFile reviewedFile) {
         if (this.context.isDisposed() || this.context.getProject().isDisposed()) {
+            return;
+        }
+        if (this.refuseBlockedReject(result, requestedPath, reviewOrigin)) {
             return;
         }
         if (result.isRejected()) {
@@ -368,44 +365,35 @@ public class EditableDiffHandler implements DiffActionHandler {
             this.undoSubmission.accept(undo);
             return;
         }
-        this.finishDiffReview(result, filePath, requestedPath, reviewOrigin, reviewedFile, null);
+        this.finishDiffApply(result, filePath, requestedPath, reviewOrigin, reviewedFile);
     }
 
-    @FunctionalInterface
-    private interface DiffWrite {
-        void run() throws IOException;
-    }
-
-    private void finishDiffReview(DiffResult result, String filePath, String requestedPath, JsonObject reviewOrigin,
-                                  ReviewedFile reviewedFile, DiffWrite reject) {
-        if (!result.isApplied() && !result.isRejected()) {
+    private void finishDiffApply(DiffResult result, String filePath, String requestedPath, JsonObject reviewOrigin,
+                                 ReviewedFile reviewedFile) {
+        if (!result.isApplied()) {
             this.browserBridge.sendDiffResult(requestedPath, "DISMISS", null, null, reviewOrigin);
             return;
         }
-        String action = result.isApplied() ? "APPLY" : "REJECT";
         ApplicationManager.getApplication().invokeLater(() -> {
             try {
                 if (this.context.isDisposed() || this.context.getProject().isDisposed()) {
                     return;
                 }
-                if (!this.fileOperations.isPathWithinProject(filePath)) {
-                    throw new IOException("File path is outside the project directory");
+                if (!this.fileOperations.isPathWithinProject(filePath)
+                        || !FileAccessPolicy.isAccessible(this.context.getProject(), filePath)) {
+                    throw new IOException("The file is outside the project, sensitive or linked");
                 }
                 // Applying an unchanged proposal only acknowledges the captured edits. Rewriting
                 // the old snapshot would discard any changes made while the diff was open.
-                if (result.isApplied()) {
-                    String proposedContent = Objects.requireNonNull(result.getFinalContent());
-                    String reviewedContent = reviewedFile == null ? "" : reviewedFile.editorContent();
-                    if (!sameReviewedContent(reviewedContent, proposedContent)) {
-                        this.writeEditedProposal(filePath, reviewedFile, proposedContent);
-                    }
-                } else {
-                    reject.run();
+                String proposedContent = Objects.requireNonNull(result.getFinalContent());
+                String reviewedContent = reviewedFile == null ? "" : reviewedFile.editorContent();
+                if (!sameReviewedContent(reviewedContent, proposedContent)) {
+                    this.writeEditedProposal(filePath, reviewedFile, proposedContent);
                 }
-                this.browserBridge.sendDiffResult(requestedPath, action, null, null, reviewOrigin);
+                this.browserBridge.sendDiffResult(requestedPath, "APPLY", null, null, reviewOrigin);
             } catch (Exception failure) {
                 String error = failure.getMessage();
-                this.browserBridge.sendDiffResult(requestedPath, action, null,
+                this.browserBridge.sendDiffResult(requestedPath, "APPLY", null,
                         error == null || error.isBlank() ? failure.toString() : error, reviewOrigin);
             }
         });

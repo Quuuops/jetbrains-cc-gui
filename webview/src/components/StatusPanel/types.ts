@@ -1,3 +1,4 @@
+import type { TrackingNotice } from '../../utils/sessionEditHistory';
 import type { TodoItem, FileChangeSummary, SubagentInfo, SubagentHistoryResponse } from '../../types';
 import type { useFileUndo } from '../../hooks/useFileUndo';
 
@@ -6,6 +7,7 @@ export type TabType = 'todo' | 'subagent' | 'files';
 export interface StatusPanelProps {
   todos: TodoItem[];
   fileChanges: FileChangeSummary[];
+  trackingNotices?: TrackingNotice[];
   subagents: SubagentInfo[];
   subagentHistories?: Record<string, SubagentHistoryResponse>;
   currentSessionId?: string | null;

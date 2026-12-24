@@ -2156,6 +2156,21 @@
     "discardAllSuccess": "Todos los cambios descartados",
     "discardAllFailed": "Error al descartar: {{error}}",
     "keepAllSuccess": "Todos los cambios mantenidos, seguimiento reiniciado",
+    "tracking": {
+      "loading": "Cargando el historial de ediciones de la sesión. No se puede descartar.",
+      "failed": "No se pudo leer el historial de ediciones. No se puede descartar.",
+      "running": "Una ejecución o un subagente sigue activo. No se puede descartar.",
+      "damaged": "Parte de una transcripción está dañada; pueden faltar ediciones. No se puede descartar.",
+      "missing": "Falta la transcripción de un subagente; pueden faltar ediciones. No se puede descartar.",
+      "shell": "Se ejecutaron herramientas de shell o externas; sus cambios no se registran. No se puede descartar todo.",
+      "unknown": "Una edición no indica su archivo. No se puede descartar.",
+      "excluded": "Los archivos sensibles y los ajenos al proyecto no se muestran.",
+      "conflict": "Algunos archivos tienen ediciones solapadas, inacabadas o revertidas y no se pueden descartar."
+    },
+    "discardBlocked": {
+      "incomplete": "No se puede descartar: el historial está incompleto",
+      "conflict": "No se puede descartar: ediciones solapadas, inacabadas o revertidas"
+    },
     "multiAgentBadge": "Multi-agente",
     "multiAgentEdited": "{{count}} agentes editaron este archivo en esta sesión — revísalo con cuidado"
   },

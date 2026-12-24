@@ -33,6 +33,7 @@ import { FILE_MODIFY_TOOL_NAMES, isToolName, normalizeToolName } from '../utils/
 import { extractSubagentsFromMessages, useSubagents } from './useSubagents';
 import { useCodexSubagentStatusPolling } from './useCodexSubagentStatusPolling';
 import { useFileChanges } from './useFileChanges';
+import { useSessionEditHistory } from './useSessionEditHistory';
 import { useFileChangesManagement } from './useFileChangesManagement';
 import { useCodexSessionEdits } from './useCodexSessionEdits';
 import type { FileChangeSummary } from '../types';
@@ -307,10 +308,11 @@ export function useChatComputations({
   const editMessages = useCodexSessionEdits(currentProvider, currentSessionId, toolMessages, streamingActive);
   const fileChangesRef = useRef<FileChangeSummary[]>([]);
   const fileChangeMgmt = useFileChangesManagement({
-    currentSessionId, currentSessionIdRef, messages, currentProvider, currentProviderRef, fileChangesRef,
-    getContentBlocks, findToolResult,
+    currentSessionId, currentSessionIdRef, currentProvider, currentProviderRef, fileChangesRef,
   });
+  const editTracking = useSessionEditHistory(currentSessionId, currentProvider, streamingActive, messages.length);
   const fileChanges = useFileChanges({
+    editTracking,
     messages: editMessages, getContentBlocks,
     ignoredLedgerKeys: fileChangeMgmt.ignoredLedgerKeys,
     confirmedEditKeys: fileChangeMgmt.confirmedEditKeys,
@@ -456,6 +458,7 @@ export function useChatComputations({
     getToolResultRaw,
     fileChangeMgmt,
     filteredFileChanges,
+    trackingNotices: editTracking?.notices,
     subagents,
     allSubagents: extractedSubagents,
     globalTodos,

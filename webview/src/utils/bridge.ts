@@ -285,12 +285,13 @@ export const showEditableDiff = (
   operations: Array<{ oldString: string; newString: string; replaceAll?: boolean }>,
   status: import('../types/fileChanges').FileChangeStatus,
   transcriptIdentity?: string,
+  discardBlocked?: boolean,
 ) => {
   // Security: Validate file path (defense-in-depth, backend also validates)
   if (!isValidMutatingPath(filePath)) {
     return;
   }
-  sendToJava('show_editable_diff', { filePath, operations, status, transcriptIdentity });
+  sendToJava('show_editable_diff', { filePath, operations, status, transcriptIdentity, discardBlocked });
 };
 
 /**
